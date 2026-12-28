@@ -1,0 +1,6 @@
+{
+  "name": "TESRACT",
+  "description": "India-first performance-based content clipping marketplace connecting brands and creators with independent video clippers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
