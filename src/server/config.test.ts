@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
   EnvValidationError,
   buildPostgresPoolConfig,
+  getServerConfig,
   parseServerEnv,
+  resetServerConfigCache,
   type RawEnv,
 } from './config.ts';
 
@@ -134,4 +136,19 @@ test('omits ssl and empty passwords so passwordless and non-TLS setups keep work
   assert.equal(poolConfig.password, undefined);
   assert.equal(poolConfig.ssl, undefined);
   assert.equal(poolConfig.port, 5432);
+});
+
+test('validates once per process and can be reset between runs', () => {
+  resetServerConfigCache();
+  const first = getServerConfig(validEnv);
+  const cached = getServerConfig({ SQL_HOST: 'ignored-once-cached' });
+
+  assert.equal(first.sql.host, 'tesract-db.internal');
+  assert.equal(cached.sql.host, 'tesract-db.internal');
+
+  resetServerConfigCache();
+  const reloaded = getServerConfig({ ...validEnv, SQL_HOST: 'second-host' });
+
+  assert.equal(reloaded.sql.host, 'second-host');
+  resetServerConfigCache();
 });
