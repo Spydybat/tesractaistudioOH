@@ -1,13 +1,12 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import dotenv from 'dotenv';
 import express, { type Request, type Response } from 'express';
 import multer from 'multer';
 import { createServer as createViteServer } from 'vite';
 import { and, count, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { db } from './src/db/index.ts';
+import { db, pingDatabase } from './src/db/index.ts';
 import {
   auditLogs,
   campaignApplications,
@@ -70,11 +69,16 @@ import {
   resolveProductionBaseUrl,
   type PoolRewardTier,
 } from './src/lib/domain.ts';
+import { getServerConfig } from './src/server/config.ts';
+import { livenessBody, readinessResponse } from './src/server/health.ts';
 
-dotenv.config();
+// Validation runs here, before any route or pool is created. A misconfigured
+// deployment exits non-zero with variable names only.
+const serverConfig = getServerConfig();
 
-const PORT = Number(process.env['PORT'] ?? 3000);
-const IS_PROD = process.env['NODE_ENV'] === 'production';
+const PORT = serverConfig.port;
+const IS_PROD = serverConfig.isProd;
+const HEALTH_STARTED_AT = Date.now();
 
 // Confined server-side storage for uploaded campaign source footage
 const UPLOAD_DIR = path.resolve(process.cwd(), 'storage', 'footage');
@@ -371,10 +375,23 @@ app.use((_req, res, next) => {
 });
 app.use(express.json({ limit: '2mb' }));
 
-// Health check (does not eagerly probe DB)
-app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', service: 'tesract' });
-});
+const sendLiveness = (_req: Request, res: Response) => {
+  res.status(200).json(livenessBody(HEALTH_STARTED_AT));
+};
+
+const sendReadiness = async (_req: Request, res: Response) => {
+  const { statusCode, body } = await readinessResponse({
+    probe: pingDatabase,
+    startedAt: HEALTH_STARTED_AT,
+  });
+  res.status(statusCode).json(body);
+};
+
+// Liveness never touches the database; readiness reports real connectivity and
+// answers 503 while the database is unreachable.
+app.get('/api/health/live', sendLiveness);
+app.get('/api/health/ready', sendReadiness);
+app.get('/api/health', sendReadiness);
 
 // ==================== PUBLIC ROUTES ====================
 
