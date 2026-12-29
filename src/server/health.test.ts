@@ -6,6 +6,7 @@ import {
   SERVICE_NAME,
   livenessBody,
   readinessResponse,
+  singleFlight,
   withTimeout,
 } from './health.ts';
 import { redactSecrets } from './redact.ts';
@@ -121,4 +122,45 @@ test('redactSecrets masks connection credentials but keeps diagnostics', () => {
 
   assert.equal(redactSecrets(new Error('timeout exceeded')), 'timeout exceeded');
   assert.equal(redactSecrets(undefined), '');
+});
+
+test('singleFlight runs one probe for concurrent callers', async () => {
+  let calls = 0;
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const probe = singleFlight(async () => {
+    calls += 1;
+    await gate;
+    return calls;
+  });
+
+  const concurrent = [probe(), probe(), probe()];
+  release();
+
+  assert.deepEqual(await Promise.all(concurrent), [1, 1, 1]);
+  assert.equal(calls, 1, 'the database must be probed once, not once per caller');
+
+  await probe();
+  assert.equal(calls, 2, 'a settled probe must not be reused forever');
+});
+
+test('singleFlight shares a failure with concurrent callers and then resets', async () => {
+  let calls = 0;
+  const probe = singleFlight(async () => {
+    calls += 1;
+    throw new Error('database down');
+  });
+
+  const results = await Promise.allSettled([probe(), probe()]);
+
+  assert.equal(calls, 1);
+  assert.deepEqual(
+    results.map((result) => result.status),
+    ['rejected', 'rejected'],
+  );
+
+  await assert.rejects(() => probe());
+  assert.equal(calls, 2);
 });
