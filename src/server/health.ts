@@ -37,6 +37,26 @@ export function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> 
   });
 }
 
+/**
+ * Collapses concurrent calls into one in-flight run. Health probes are driven by
+ * external monitors, so without this every probe of a stalled database opens its
+ * own pending connection and competes with real traffic for the same pool.
+ */
+export function singleFlight<T>(work: () => Promise<T>): () => Promise<T> {
+  let inflight: Promise<T> | undefined;
+
+  return () => {
+    if (!inflight) {
+      inflight = Promise.resolve()
+        .then(work)
+        .finally(() => {
+          inflight = undefined;
+        });
+    }
+    return inflight;
+  };
+}
+
 const uptimeSeconds = (startedAt: number, now: number): number =>
   Math.max(0, Math.floor((now - startedAt) / 1000));
 

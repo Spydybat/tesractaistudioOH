@@ -70,7 +70,7 @@ import {
   type PoolRewardTier,
 } from './src/lib/domain.ts';
 import { getServerConfig } from './src/server/config.ts';
-import { livenessBody, readinessResponse } from './src/server/health.ts';
+import { livenessBody, readinessResponse, singleFlight } from './src/server/health.ts';
 
 // Validation runs here, before any route or pool is created. A misconfigured
 // deployment exits non-zero with variable names only.
@@ -379,9 +379,13 @@ const sendLiveness = (_req: Request, res: Response) => {
   res.status(200).json(livenessBody(HEALTH_STARTED_AT));
 };
 
+// One shared probe: concurrent monitors must not each open a connection to a
+// database that is already struggling.
+const probeDatabase = singleFlight(pingDatabase);
+
 const sendReadiness = async (_req: Request, res: Response) => {
   const { statusCode, body } = await readinessResponse({
-    probe: pingDatabase,
+    probe: probeDatabase,
     startedAt: HEALTH_STARTED_AT,
   });
   res.status(statusCode).json(body);
